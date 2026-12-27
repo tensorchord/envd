@@ -78,6 +78,20 @@ func (c *BuildkitConfig) Save() error {
 	if err != nil {
 		return errors.Wrap(err, "failed to get the buildkitd config file")
 	}
+
+	// An empty/default config (e.g. `envd up`) must not overwrite an existing
+	// user buildkitd.toml; only create it when it is missing. Explicit registry
+	// configuration (e.g. `envd bootstrap` registry flags) still writes.
+	if len(c.Registries) == 0 {
+		exist, err := fileutil.FileExists(path)
+		if err != nil {
+			return errors.Wrap(err, "failed to check the buildkitd config file")
+		}
+		if exist {
+			return nil
+		}
+	}
+
 	err = os.WriteFile(path, []byte(text), 0644)
 	return err
 }
