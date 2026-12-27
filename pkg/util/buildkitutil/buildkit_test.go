@@ -15,10 +15,14 @@
 package buildkitutil
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/tensorchord/envd/pkg/util/fileutil"
 )
 
 func TestBuildkitWithRegistry(t *testing.T) {
@@ -123,5 +127,65 @@ func TestBuildkitWithRegistry(t *testing.T) {
 		config, err := tc.bc.String()
 		assert.NoError(t, err)
 		assert.Equal(t, strings.TrimSpace(tc.expected), strings.TrimSpace(config))
+	}
+}
+
+func TestBuildkitConfigSave(t *testing.T) {
+	oldConfigDir := fileutil.DefaultConfigDir
+	t.Cleanup(func() {
+		fileutil.DefaultConfigDir = oldConfigDir
+	})
+
+	testCases := []struct {
+		name     string
+		bc       BuildkitConfig
+		existing string
+		expected string
+	}{
+		{
+			name:     "empty config keeps existing file",
+			bc:       BuildkitConfig{},
+			existing: "[worker.oci]\n  max-parallelism = 2\n",
+			expected: "[worker.oci]\n  max-parallelism = 2\n",
+		},
+		{
+			name:     "empty config creates missing file",
+			bc:       BuildkitConfig{},
+			expected: "[registry]\n",
+		},
+		{
+			name: "explicit registry config overwrites existing file",
+			bc: BuildkitConfig{
+				Registries: []Registry{
+					{
+						Name:   "docker.io",
+						Mirror: "https://mirror.example.com",
+					},
+				},
+			},
+			existing: "[worker.oci]\n  max-parallelism = 2\n",
+			expected: `
+[registry]
+  [registry."docker.io"]
+    mirrors = ["https://mirror.example.com"]
+`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fileutil.DefaultConfigDir = t.TempDir()
+			configPath := filepath.Join(fileutil.DefaultConfigDir, "buildkitd.toml")
+
+			if tc.existing != "" {
+				assert.NoError(t, os.WriteFile(configPath, []byte(tc.existing), 0644))
+			}
+
+			assert.NoError(t, tc.bc.Save())
+
+			content, err := os.ReadFile(configPath)
+			assert.NoError(t, err)
+			assert.Equal(t, strings.TrimSpace(tc.expected), strings.TrimSpace(string(content)))
+		})
 	}
 }
