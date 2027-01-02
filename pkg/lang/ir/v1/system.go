@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cockroachdb/errors"
@@ -94,7 +95,17 @@ func (g generalGraph) compileCopy(root llb.State) llb.State {
 }
 
 func (g generalGraph) compileSystemPackages(root llb.State) llb.State {
-	if len(g.SystemPackages) == 0 {
+	packages := g.SystemPackages
+	// Development images already install libatomic1 with the built-in packages.
+	if !g.Dev && !slices.Contains(packages, "libatomic1") {
+		for _, language := range g.Languages {
+			if language.Name == "nodejs" {
+				packages = append(slices.Clone(packages), "libatomic1")
+				break
+			}
+		}
+	}
+	if len(packages) == 0 {
 		logrus.Debug("skip the apt since system package is not specified")
 		return root
 	}
@@ -103,7 +114,7 @@ func (g generalGraph) compileSystemPackages(root llb.State) llb.State {
 	var sb strings.Builder
 	sb.WriteString("apt-get update && apt-get install -y --no-install-recommends")
 
-	for _, pkg := range g.SystemPackages {
+	for _, pkg := range packages {
 		fmt.Fprintf(&sb, " %s", pkg)
 	}
 
@@ -112,7 +123,7 @@ func (g generalGraph) compileSystemPackages(root llb.State) llb.State {
 
 	run := root.Run(llb.Shlexf(`bash -c "%s"`, sb.String()),
 		llb.WithCustomNamef("apt-get install %s",
-			strings.Join(g.SystemPackages, " ")))
+			strings.Join(packages, " ")))
 	run.AddMount(cacheDir, llb.Scratch(),
 		llb.AsPersistentCacheDir(g.CacheID(cacheDir), llb.CacheMountShared))
 	run.AddMount(cacheLibDir, llb.Scratch(),
